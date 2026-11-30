@@ -5,8 +5,8 @@
   "description": "Помощник для боя в GURPS: 3d6, расчёт урона/DR и штраф за дистанцию",
   "action": {
     "title": "GURPS Combat",
-    "icon": "/icon.svg",
-    "popover": "/",
+    "icon": "./icon.svg",
+    "popover": "./index.html",
     "height": 520,
     "width": 320
   }
