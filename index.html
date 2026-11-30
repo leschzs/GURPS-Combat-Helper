@@ -23,7 +23,7 @@
       display: flex;
       justify-content: space-between;
     }
-    .status-ok { color: #4ade80; }
+    .status-ok { color: #4ade80; font-weight: 600; }
     .status-err { color: #f87171; }
     .card {
       background: #2a2c37;
@@ -85,8 +85,8 @@
 <body>
 
   <div class="status-bar">
-    <span>GURPS Helper (Автономный)</span>
-    <span id="sdkStatus">Подключение...</span>
+    <span>GURPS Helper</span>
+    <span id="sdkStatus">Рукопожатие...</span>
   </div>
 
   <!-- БЛОК 1: ПРОВЕРКА НАВЫКА / ЗАЩИТЫ -->
@@ -146,16 +146,16 @@
   </div>
 
   <script>
-    // Встроенный клиент протокола Owlbear Rodeo (без внешних CDN)
-    const OBRBridge = (() => {
-      const urlParams = new URLSearchParams(window.location.search);
-      const ref = urlParams.get("obrref");
-      const targetOrigin = ref || "*";
-      let reqId = 1;
+    const OBR = (() => {
+      const channel = new MessageChannel();
+      const port = channel.port1;
+      let reqId = 0;
       const pending = new Map();
       const listeners = new Map();
+      let ready = false;
+      const readyCallbacks = [];
 
-      window.addEventListener("message", (event) => {
+      port.onmessage = (event) => {
         const msg = event.data;
         if (!msg || typeof msg !== "object") return;
 
@@ -164,70 +164,81 @@
           pending.delete(msg.id);
           if (msg.error) reject(msg.error);
           else resolve(msg.data);
+          return;
         }
 
         if (msg.type && listeners.has(msg.type)) {
-          for (const cb of listeners.get(msg.type)) cb(msg.data);
-        }
-      });
-
-      function call(type, data = {}) {
-        return new Promise((resolve, reject) => {
-          if (window.parent === window) {
-            reject(new Error("Not in iframe"));
-            return;
+          for (const cb of listeners.get(msg.type)) {
+            cb(msg.data);
           }
-          const id = `gurps_${reqId++}_${Date.now()}`;
+        }
+      };
+
+      function send(type, data) {
+        return new Promise((resolve, reject) => {
+          const id = `obr_${++reqId}`;
           pending.set(id, { resolve, reject });
-          window.parent.postMessage({ id, type, data }, targetOrigin);
-          setTimeout(() => {
-            if (pending.has(id)) {
-              pending.delete(id);
-              reject(new Error("Timeout"));
-            }
-          }, 3000);
+          port.postMessage({ id, type, data });
         });
       }
 
       function on(type, cb) {
         if (!listeners.has(type)) listeners.set(type, new Set());
         listeners.get(type).add(cb);
+        send(`${type}_SUBSCRIBE`).catch(() => {});
       }
 
-      return { call, on, isEmbedded: window.parent !== window };
+      const urlParams = new URLSearchParams(window.location.search);
+      const origin = urlParams.get("obrref");
+
+      if (origin && window.parent !== window) {
+        window.parent.postMessage(
+          { type: "OBR_SDK_HANDSHAKE" },
+          origin,
+          [channel.port2]
+        );
+        send("OBR_READY")
+          .then(() => {
+            ready = true;
+            for (const cb of readyCallbacks) cb();
+          })
+          .catch(() => {});
+      }
+
+      return {
+        isAvailable: Boolean(origin && window.parent !== window),
+        onReady(cb) {
+          if (ready) cb();
+          else readyCallbacks.push(cb);
+        },
+        send,
+        on
+      };
     })();
 
     const META_KEY = "gurps-combat-helper/stats";
     const statusEl = document.getElementById("sdkStatus");
-    let roomConnected = false;
+    let isConnected = false;
 
-    async function initConnection() {
-      if (!OBRBridge.isEmbedded) {
-        statusEl.textContent = "Открыто вне Owlbear";
-        statusEl.className = "status-err";
-        return;
-      }
-      try {
-        await OBRBridge.call("OBR_READY");
-        roomConnected = true;
-        statusEl.textContent = "Подключено к комнате";
+    if (!OBR.isAvailable) {
+      statusEl.textContent = "Нет параметра obrref (вне OBR)";
+      statusEl.className = "status-err";
+    } else {
+      OBR.onReady(async () => {
+        isConnected = true;
+        statusEl.textContent = "Подключено";
         statusEl.className = "status-ok";
 
-        OBRBridge.on("OBR_PLAYER_EVENT_CHANGE", (player) => {
+        OBR.on("OBR_PLAYER_EVENT_CHANGE", (player) => {
           if (player && "selection" in player) {
             refreshTokenUI(player.selection);
           }
         });
 
-        const sel = await OBRBridge.call("OBR_PLAYER_GET_SELECTION");
+        const sel = await OBR.send("OBR_PLAYER_GET_SELECTION");
         refreshTokenUI(sel);
-      } catch (err) {
-        statusEl.textContent = "Нет ответа от комнаты";
-        statusEl.className = "status-err";
-      }
+      });
     }
-
-    initConnection();
 
     function getGurpsRangePenalty(yards) {
       if (yards <= 2) return 0;
@@ -284,11 +295,12 @@
         `Бросок: <b>(${d1}, ${d2}, ${d3}) = ${total}</b> против <b>${skill}</b><br>` +
         `<span class="${cssClass}">${status}</span>`;
 
-      if (roomConnected) {
+      if (isConnected) {
         try {
-          const name = await OBRBridge.call("OBR_PLAYER_GET_NAME");
-          await OBRBridge.call("OBR_NOTIFICATION_SHOW", {
-            message: `${name}: 3d6 = ${total} vs ${skill} → ${plainStatus}`
+          const name = await OBR.send("OBR_PLAYER_GET_NAME");
+          await OBR.send("OBR_NOTIFICATION_SHOW", {
+            message: `${name}: 3d6 = ${total} vs ${skill} → ${plainStatus}`,
+            variant: "DEFAULT"
           });
         } catch (e) {}
       }
@@ -310,98 +322,116 @@
       }
 
       document.getElementById("dmgResult").innerHTML =
-        `Пробило: <b>${penetrating}</b> (${dmg} - ${dr} DR)<br>` + Итоговый урон: <b>${finalInjury} HP</b> +
-shockNote;
-return finalInjury;
-}
-document.getElementById("btnCalcDmg").addEventListener("click", runCalcDamage);
-// 3. Обновление данных токена
-async function refreshTokenUI(selection) {
-const info = document.getElementById("tokenInfo");
-if (!roomConnected || !selection || selection.length !== 1) {
-info.textContent = "Выделите 1 токен для управления HP";
-return;
-}
-try {
-const items = await OBRBridge.call("OBR_SCENE_ITEMS_GET_ITEMS", { ids: selection });
-if (!items || !items.length) return;
-const item = items.at(0);
-const stats = (item.metadata && Reflect.get(item.metadata, META_KEY)) || { hp: 10, maxHp: 10 };
-document.getElementById("tokenHp").value = stats.hp;
-document.getElementById("tokenMaxHp").value = stats.maxHp;
-info.innerHTML = Токен: <b>${item.name || "Без имени"}</b> — <b>${stats.hp} / ${stats.maxHp} HP</b>;
-} catch (e) {}
-}
-document.getElementById("btnSaveHp").addEventListener("click", async () => {
-if (!roomConnected) {
-document.getElementById("tokenInfo").innerHTML = <span class="warn">Нет связи с комнатой</span>;
-return;
-}
-const selection = await OBRBridge.call("OBR_PLAYER_GET_SELECTION");
-if (!selection || selection.length !== 1) {
-document.getElementById("tokenInfo").innerHTML = <span class="warn">Выделите ровно 1 токен</span>;
-return;
-}
-const hp = parseInt(document.getElementById("tokenHp").value) || 0;
-const maxHp = parseInt(document.getElementById("tokenMaxHp").value) || 10;
-const items = await OBRBridge.call("OBR_SCENE_ITEMS_GET_ITEMS", { ids: selection });
-const updated = items.map((item) => {
-const meta = Object.assign({}, item.metadata || {});
-Reflect.set(meta, META_KEY, { hp, maxHp });
-return Object.assign({}, item, { metadata: meta });
-});
-await OBRBridge.call("OBR_SCENE_ITEMS_UPDATE_ITEMS", { items: updated });
-refreshTokenUI(selection);
-});
-document.getElementById("btnApplyDmg").addEventListener("click", async () => {
-const injury = runCalcDamage();
-if (!roomConnected) {
-document.getElementById("dmgResult").innerHTML += <br><span class="warn">Нет связи с комнатой</span>;
-return;
-}
-const selection = await OBRBridge.call("OBR_PLAYER_GET_SELECTION");
-if (!selection || selection.length !== 1) {
-document.getElementById("dmgResult").innerHTML += <br><span class="crit-fail">Выделите 1 токен!</span>;
-return;
-}
-const items = await OBRBridge.call("OBR_SCENE_ITEMS_GET_ITEMS", { ids: selection });
-let majorWoundText = "";
-const updated = items.map((item) => {
-const meta = Object.assign({}, item.metadata || {});
-const stats = Reflect.get(meta, META_KEY) || { hp: 10, maxHp: 10 };
-stats.hp -= injury;
-Reflect.set(meta, META_KEY, stats);
-if (injury > stats.maxHp / 2) {
-majorWoundText =  | ТЯЖЁЛОЕ РАНЕНИЕ (проверка HT от нокдауна!);
-}
-return Object.assign({}, item, { metadata: meta });
-});
-await OBRBridge.call("OBR_SCENE_ITEMS_UPDATE_ITEMS", { items: updated });
-await refreshTokenUI(selection);
-if (majorWoundText) {
-document.getElementById("dmgResult").innerHTML += <br><span class="crit-fail">${majorWoundText}</span>;
-}
-});
-// 4. Замер дистанции
-document.getElementById("btnRange").addEventListener("click", async () => {
-const out = document.getElementById("rangeResult");
-if (!roomConnected) {
-out.innerHTML = <span class="warn">Нет связи с комнатой</span>;
-return;
-}
-const selection = await OBRBridge.call("OBR_PLAYER_GET_SELECTION");
-if (!selection || selection.length !== 2) {
-out.innerHTML = <span class="warn">Выделите 2 токена (сейчас: ${selection ? selection.length : 0})</span>;
-return;
-}
-const items = await OBRBridge.call("OBR_SCENE_ITEMS_GET_ITEMS", { ids: selection });
-if (!items || items.length < 2) return;
-const dpi = await OBRBridge.call("OBR_SCENE_GRID_GET_DPI");
-const dx = (items.at(0).position.x - items.at(1).position.x) / dpi;
-const dy = (items.at(0).position.y - items.at(1).position.y) / dpi;
-const yards = Math.round(Math.hypot(dx, dy));
-const penalty = getGurpsRangePenalty(yards);
-out.innerHTML =
-Дистанция: <b>${yards} ярдов</b><br> +
-Штраф за дистанцию: <b class="warn">${penalty}</b>;
-});
+        `Пробило: <b>${penetrating}</b> (${dmg} - ${dr} DR)<br>` +
+        `Итоговый урон: <b>${finalInjury} HP</b>` +
+        shockNote;
+
+      return finalInjury;
+    }
+
+    document.getElementById("btnCalcDmg").addEventListener("click", runCalcDamage);
+
+    // 3. Обновление данных токена
+    async function refreshTokenUI(selection) {
+      const info = document.getElementById("tokenInfo");
+      if (!isConnected || !selection || selection.length !== 1) {
+        info.textContent = "Выделите 1 токен для управления HP";
+        return;
+      }
+      try {
+        const items = await OBR.send("OBR_SCENE_ITEMS_GET_ITEMS", { ids: selection });
+        if (!items || !items.length) return;
+        const item = items.at(0);
+        const stats = (item.metadata && Reflect.get(item.metadata, META_KEY)) || { hp: 10, maxHp: 10 };
+        document.getElementById("tokenHp").value = stats.hp;
+        document.getElementById("tokenMaxHp").value = stats.maxHp;
+        info.innerHTML = `Токен: <b>${item.name || "Без имени"}</b> — <b>${stats.hp} / ${stats.maxHp} HP</b>`;
+      } catch (e) {}
+    }
+
+    document.getElementById("btnSaveHp").addEventListener("click", async () => {
+      if (!isConnected) {
+        document.getElementById("tokenInfo").innerHTML = `<span class="warn">Нет связи с комнатой</span>`;
+        return;
+      }
+      const selection = await OBR.send("OBR_PLAYER_GET_SELECTION");
+      if (!selection || selection.length !== 1) {
+        document.getElementById("tokenInfo").innerHTML = `<span class="warn">Выделите ровно 1 токен</span>`;
+        return;
+      }
+      const hp = parseInt(document.getElementById("tokenHp").value) || 0;
+      const maxHp = parseInt(document.getElementById("tokenMaxHp").value) || 10;
+
+      const items = await OBR.send("OBR_SCENE_ITEMS_GET_ITEMS", { ids: selection });
+      const updated = items.map((item) => {
+        const meta = Object.assign({}, item.metadata || {});
+        Reflect.set(meta, META_KEY, { hp, maxHp });
+        return Object.assign({}, item, { metadata: meta });
+      });
+
+      await OBR.send("OBR_SCENE_ITEMS_UPDATE_ITEMS", { items: updated });
+      refreshTokenUI(selection);
+    });
+
+    document.getElementById("btnApplyDmg").addEventListener("click", async () => {
+      const injury = runCalcDamage();
+      if (!isConnected) {
+        document.getElementById("dmgResult").innerHTML += `<br><span class="warn">Нет связи с комнатой</span>`;
+        return;
+      }
+      const selection = await OBR.send("OBR_PLAYER_GET_SELECTION");
+      if (!selection || selection.length !== 1) {
+        document.getElementById("dmgResult").innerHTML += `<br><span class="crit-fail">Выделите 1 токен!</span>`;
+        return;
+      }
+
+      const items = await OBR.send("OBR_SCENE_ITEMS_GET_ITEMS", { ids: selection });
+      let majorWoundText = "";
+
+      const updated = items.map((item) => {
+        const meta = Object.assign({}, item.metadata || {});
+        const stats = Reflect.get(meta, META_KEY) || { hp: 10, maxHp: 10 };
+        stats.hp -= injury;
+        Reflect.set(meta, META_KEY, stats);
+        if (injury > stats.maxHp / 2) {
+          majorWoundText = ` | ТЯЖЁЛОЕ РАНЕНИЕ (проверка HT от нокдауна!)`;
+        }
+        return Object.assign({}, item, { metadata: meta });
+      });
+
+      await OBR.send("OBR_SCENE_ITEMS_UPDATE_ITEMS", { items: updated });
+      await refreshTokenUI(selection);
+
+      if (majorWoundText) {
+        document.getElementById("dmgResult").innerHTML += `<br><span class="crit-fail">${majorWoundText}</span>`;
+      }
+    });
+
+    // 4. Замер дистанции
+    document.getElementById("btnRange").addEventListener("click", async () => {
+      const out = document.getElementById("rangeResult");
+      if (!isConnected) {
+        out.innerHTML = `<span class="warn">Нет связи с комнатой</span>`;
+        return;
+      }
+      const selection = await OBR.send("OBR_PLAYER_GET_SELECTION");
+      if (!selection || selection.length !== 2) {
+        out.innerHTML = `<span class="warn">Выделите 2 токена (сейчас: ${selection ? selection.length : 0})</span>`;
+        return;
+      }
+      const items = await OBR.send("OBR_SCENE_ITEMS_GET_ITEMS", { ids: selection });
+      if (!items || items.length < 2) return;
+
+      const dpi = await OBR.send("OBR_SCENE_GRID_GET_DPI");
+      const dx = (items.at(0).position.x - items.at(1).position.x) / dpi;
+      const dy = (items.at(0).position.y - items.at(1).position.y) / dpi;
+      const yards = Math.round(Math.hypot(dx, dy));
+      const penalty = getGurpsRangePenalty(yards);
+
+      out.innerHTML =
+        `Дистанция: <b>${yards} ярдов</b><br>` +
+        `Штраф за дистанцию: <b class="warn">${penalty}</b>`;
+    });
+  </script>
+</body>
+</html>
