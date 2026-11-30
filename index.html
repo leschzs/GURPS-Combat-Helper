@@ -13,6 +13,18 @@
       padding: 10px;
       font-size: 13px;
     }
+    .status-bar {
+      font-size: 11px;
+      padding: 4px 8px;
+      border-radius: 5px;
+      margin-bottom: 8px;
+      background: #181920;
+      color: #9ca3af;
+      display: flex;
+      justify-content: space-between;
+    }
+    .status-ok { color: #4ade80; }
+    .status-err { color: #f87171; }
     .card {
       background: #2a2c37;
       border-radius: 8px;
@@ -72,6 +84,11 @@
 </head>
 <body>
 
+  <div class="status-bar">
+    <span>GURPS Helper</span>
+    <span id="sdkStatus">Подключение к SDK...</span>
+  </div>
+
   <!-- БЛОК 1: ПРОВЕРКА НАВЫКА / ЗАЩИТЫ -->
   <div class="card">
     <h3>1. Проверка 3d6</h3>
@@ -129,20 +146,49 @@
   </div>
 
   <script type="module">
-    import OBR from "https://cdn.jsdelivr.net/npm/@owlbear-rodeo/sdk@3.1.0/+esm";
-
     const META_KEY = "gurps-combat-helper/stats";
+    const statusEl = document.getElementById("sdkStatus");
+    let OBR = null;
+    let sdkReady = false;
 
-    OBR.onReady(() => {
-      OBR.player.onChange(async (player) => {
-        updateSelectedTokenUI(player.selection);
+    async function initSDK() {
+      try {
+        const mod = await import("https://esm.sh");
+        OBR = mod.default;
+      } catch (e1) {
+        try {
+          const mod2 = await import("https://jsdelivr.net");
+          OBR = mod2.default;
+        } catch (e2) {
+          statusEl.textContent = "Ошибка загрузки SDK";
+          statusEl.className = "status-err";
+          return;
+        }
+      }
+
+      if (!OBR || !OBR.isAvailable) {
+        statusEl.textContent = "Вне Owlbear Rodeo";
+        statusEl.className = "status-err";
+        return;
+      }
+
+      OBR.onReady(() => {
+        sdkReady = true;
+        statusEl.textContent = "Подключено к комнате";
+        statusEl.className = "status-ok";
+
+        OBR.player.onChange((player) => {
+          updateSelectedTokenUI(player.selection);
+        });
+        OBR.player.getSelection().then(updateSelectedTokenUI);
       });
-      OBR.player.getSelection().then(updateSelectedTokenUI);
-    });
+    }
+
+    initSDK();
 
     async function updateSelectedTokenUI(selection) {
       const info = document.getElementById("tokenInfo");
-      if (!selection || selection.length !== 1) {
+      if (!sdkReady || !selection || selection.length !== 1) {
         info.textContent = "Выделите 1 токен для управления HP";
         return;
       }
@@ -156,7 +202,10 @@
     }
 
     async function saveTokenHp() {
-      if (!OBR.isAvailable) return;
+      if (!sdkReady) {
+        document.getElementById("tokenInfo").innerHTML = `<span class="warn">SDK ещё не подключён</span>`;
+        return;
+      }
       const selection = await OBR.player.getSelection();
       if (!selection || selection.length !== 1) {
         document.getElementById("tokenInfo").innerHTML = `<span class="warn">Выделите ровно 1 токен</span>`;
@@ -217,7 +266,7 @@
         `Бросок: <b>(${d1}, ${d2}, ${d3}) = ${total}</b> против <b>${skill}</b><br>` +
         `<span class="${cssClass}">${status}</span>`;
 
-      if (OBR.isAvailable) {
+      if (sdkReady) {
         const name = await OBR.player.getName();
         OBR.notification.show(`${name}: 3d6 = ${total} vs ${skill} → ${plainStatus}`);
       }
@@ -247,7 +296,7 @@
 
     async function applyDamageToToken() {
       const injury = calcDamage();
-      if (!OBR.isAvailable) return;
+      if (!sdkReady) return;
 
       const selection = await OBR.player.getSelection();
       if (!selection || selection.length !== 1) {
@@ -258,47 +307,42 @@
       let majorWoundText = "";
       await OBR.scene.items.updateItems(selection, (items) => {
         for (let item of items) {
-          const stats = Reflect.get(item.metadata, META_KEY) || { hp: 10, maxHp: 10 };
-          stats.hp -= injury;
-          Reflect.set(item.metadata, META_KEY, stats);
-
-          if (injury > stats.maxHp / 2) {
-            majorWoundText = ` | ТЯЖЁЛОЕ РАНЕНИЕ (проверка HT от нокдауна!)`;
-          }
-        }
-      });
-
-      await updateSelectedTokenUI(selection);
-      if (majorWoundText) {
-        document.getElementById("dmgResult").innerHTML += `<br><span class="crit-fail">${majorWoundText}</span>`;
-      }
-    }
-
-    function getGurpsRangePenalty(yards) {
-      if (yards <= 2) return 0;
-      if (yards <= 3) return -1;
-      if (yards <= 5) return -2;
-      if (yards <= 7) return -3;
-      if (yards <= 10) return -4;
-      if (yards <= 15) return -5;
-      if (yards <= 20) return -6;
-      if (yards <= 30) return -7;
-      if (yards <= 50) return -8;
-      if (yards <= 70) return -9;
-      if (yards <= 100) return -10;
-      if (yards <= 150) return -11;
-      if (yards <= 200) return -12;
-      return -13;
-    }
-
-    async function measureRange() {
-      const out = document.getElementById("rangeResult");
-      if (!OBR.isAvailable) {
-        out.innerHTML = `<span class="warn">Откройте плагин внутри Owlbear Rodeo</span>`;
-        return;
-      }
-
-      const selection = await OBR.player.getSelection();
+const stats = Reflect.get(item.metadata, META_KEY) || { hp: 10, maxHp: 10 };
+stats.hp -= injury;
+Reflect.set(item.metadata, META_KEY, stats);
+if (injury > stats.maxHp / 2) {
+majorWoundText =  | ТЯЖЁЛОЕ РАНЕНИЕ (проверка HT от нокдауна!);
+}
+}
+});
+await updateSelectedTokenUI(selection);
+if (majorWoundText) {
+document.getElementById("dmgResult").innerHTML += <br><span class="crit-fail">${majorWoundText}</span>;
+}
+}
+function getGurpsRangePenalty(yards) {
+if (yards <= 2) return 0;
+if (yards <= 3) return -1;
+if (yards <= 5) return -2;
+if (yards <= 7) return -3;
+if (yards <= 10) return -4;
+if (yards <= 15) return -5;
+if (yards <= 20) return -6;
+if (yards <= 30) return -7;
+if (yards <= 50) return -8;
+if (yards <= 70) return -9;
+if (yards <= 100) return -10;
+if (yards <= 150) return -11;
+if (yards <= 200) return -12;
+return -13;
+}
+async function measureRange() {
+const out = document.getElementById("rangeResult");
+if (!sdkReady) {
+out.innerHTML = <span class="warn">SDK не подключён. Проверьте статус вверху окна.</span>;
+return;
+}
+const selection = await OBR.player.getSelection();
 if (!selection || selection.length !== 2) {
 out.innerHTML = <span class="warn">Выделите ровно 2 токена (сейчас: ${selection ? selection.length : 0})</span>;
 return;
