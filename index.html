@@ -85,8 +85,8 @@
 <body>
 
   <div class="status-bar">
-    <span>GURPS Helper</span>
-    <span id="sdkStatus">Подключение к SDK...</span>
+    <span>GURPS Helper v2</span>
+    <span id="sdkStatus">Ожидание SDK...</span>
   </div>
 
   <!-- БЛОК 1: ПРОВЕРКА НАВЫКА / ЗАЩИТЫ -->
@@ -95,7 +95,7 @@
     <div class="row">
       <label>Навык:</label>
       <input type="number" class="num" id="skill" value="12" min="1" max="35" />
-      <button onclick="rollSkill()">Бросить 3d6</button>
+      <button id="btnRoll">Бросить 3d6</button>
     </div>
     <div class="result" id="rollResult">Нажмите «Бросить 3d6»</div>
   </div>
@@ -117,8 +117,8 @@
       </select>
     </div>
     <div class="row">
-      <button onclick="calcDamage()">Посчитать</button>
-      <button class="danger" onclick="applyDamageToToken()">Списать с токена</button>
+      <button id="btnCalcDmg">Посчитать</button>
+      <button class="danger" id="btnApplyDmg">Списать с токена</button>
     </div>
     <div class="result" id="dmgResult">Введите урон, DR и выберите тип</div>
   </div>
@@ -131,7 +131,7 @@
       <input type="number" class="num" id="tokenHp" value="10" />
       <span>/</span>
       <input type="number" class="num" id="tokenMaxHp" value="10" />
-      <button class="secondary" onclick="saveTokenHp()">Задать</button>
+      <button class="secondary" id="btnSaveHp">Задать</button>
     </div>
     <div class="result muted" id="tokenInfo">Выделите 1 токен на карте</div>
   </div>
@@ -140,89 +140,35 @@
   <div class="card">
     <h3>4. Дистанция (2 токена)</h3>
     <div class="row">
-      <button onclick="measureRange()">Измерить дистанцию</button>
+      <button id="btnRange">Измерить дистанцию</button>
     </div>
     <div class="result" id="rangeResult">Выделите 2 токена на карте</div>
   </div>
 
-  <script type="module">
+  <!-- ОБЫЧНЫЙ СКРИПТ: ВСЕ КНОПКИ РАБОТАЮТ СРАЗУ -->
+  <script>
     const META_KEY = "gurps-combat-helper/stats";
-    const statusEl = document.getElementById("sdkStatus");
-    let OBR = null;
-    let sdkReady = false;
+    window.obrInstance = null;
+    window.obrReady = false;
 
-    async function initSDK() {
-      try {
-        const mod = await import("https://esm.sh");
-        OBR = mod.default;
-      } catch (e1) {
-        try {
-          const mod2 = await import("https://jsdelivr.net");
-          OBR = mod2.default;
-        } catch (e2) {
-          statusEl.textContent = "Ошибка загрузки SDK";
-          statusEl.className = "status-err";
-          return;
-        }
-      }
-
-      if (!OBR || !OBR.isAvailable) {
-        statusEl.textContent = "Вне Owlbear Rodeo";
-        statusEl.className = "status-err";
-        return;
-      }
-
-      OBR.onReady(() => {
-        sdkReady = true;
-        statusEl.textContent = "Подключено к комнате";
-        statusEl.className = "status-ok";
-
-        OBR.player.onChange((player) => {
-          updateSelectedTokenUI(player.selection);
-        });
-        OBR.player.getSelection().then(updateSelectedTokenUI);
-      });
+    function getGurpsRangePenalty(yards) {
+      if (yards <= 2) return 0;
+      if (yards <= 3) return -1;
+      if (yards <= 5) return -2;
+      if (yards <= 7) return -3;
+      if (yards <= 10) return -4;
+      if (yards <= 15) return -5;
+      if (yards <= 20) return -6;
+      if (yards <= 30) return -7;
+      if (yards <= 50) return -8;
+      if (yards <= 70) return -9;
+      if (yards <= 100) return -10;
+      if (yards <= 150) return -11;
+      if (yards <= 200) return -12;
+      return -13;
     }
 
-    initSDK();
-
-    async function updateSelectedTokenUI(selection) {
-      const info = document.getElementById("tokenInfo");
-      if (!sdkReady || !selection || selection.length !== 1) {
-        info.textContent = "Выделите 1 токен для управления HP";
-        return;
-      }
-      const items = await OBR.scene.items.getItems(selection);
-      if (!items.length) return;
-      const item = items.at(0);
-      const stats = Reflect.get(item.metadata, META_KEY) || { hp: 10, maxHp: 10 };
-      document.getElementById("tokenHp").value = stats.hp;
-      document.getElementById("tokenMaxHp").value = stats.maxHp;
-      info.innerHTML = `Токен: <b>${item.name || "Без имени"}</b> — <b>${stats.hp} / ${stats.maxHp} HP</b>`;
-    }
-
-    async function saveTokenHp() {
-      if (!sdkReady) {
-        document.getElementById("tokenInfo").innerHTML = `<span class="warn">SDK ещё не подключён</span>`;
-        return;
-      }
-      const selection = await OBR.player.getSelection();
-      if (!selection || selection.length !== 1) {
-        document.getElementById("tokenInfo").innerHTML = `<span class="warn">Выделите ровно 1 токен</span>`;
-        return;
-      }
-      const hp = parseInt(document.getElementById("tokenHp").value) || 0;
-      const maxHp = parseInt(document.getElementById("tokenMaxHp").value) || 10;
-
-      await OBR.scene.items.updateItems(selection, (items) => {
-        for (let item of items) {
-          Reflect.set(item.metadata, META_KEY, { hp, maxHp });
-        }
-      });
-      updateSelectedTokenUI(selection);
-    }
-
-    async function rollSkill() {
+    document.getElementById("btnRoll").addEventListener("click", async () => {
       const skill = parseInt(document.getElementById("skill").value) || 10;
       const d1 = Math.floor(Math.random() * 6) + 1;
       const d2 = Math.floor(Math.random() * 6) + 1;
@@ -230,15 +176,8 @@
       const total = d1 + d2 + d3;
       const margin = skill - total;
 
-      const isCritSuccess =
-        total <= 4 ||
-        (total === 5 && skill >= 15) ||
-        (total === 6 && skill >= 16);
-
-      const isCritFail =
-        total === 18 ||
-        (total === 17 && skill <= 15) ||
-        total >= skill + 10;
+      const isCritSuccess = total <= 4 || (total === 5 && skill >= 15) || (total === 6 && skill >= 16);
+      const isCritFail = total === 18 || (total === 17 && skill <= 15) || total >= skill + 10;
 
       let status = "";
       let cssClass = "";
@@ -266,13 +205,13 @@
         `Бросок: <b>(${d1}, ${d2}, ${d3}) = ${total}</b> против <b>${skill}</b><br>` +
         `<span class="${cssClass}">${status}</span>`;
 
-      if (sdkReady) {
-        const name = await OBR.player.getName();
-        OBR.notification.show(`${name}: 3d6 = ${total} vs ${skill} → ${plainStatus}`);
+      if (window.obrReady && window.obrInstance) {
+        const name = await window.obrInstance.player.getName();
+        window.obrInstance.notification.show(`${name}: 3d6 = ${total} vs ${skill} → ${plainStatus}`);
       }
-    }
+    });
 
-    function calcDamage() {
+    function runCalcDamage() {
       const dmg = parseInt(document.getElementById("dmgRoll").value) || 0;
       const dr = parseInt(document.getElementById("drVal").value) || 0;
       const mult = parseFloat(document.getElementById("dmgType").value);
@@ -294,18 +233,58 @@
       return finalInjury;
     }
 
-    async function applyDamageToToken() {
-      const injury = calcDamage();
-      if (!sdkReady) return;
+    document.getElementById("btnCalcDmg").addEventListener("click", runCalcDamage);
 
-      const selection = await OBR.player.getSelection();
+    window.refreshTokenUI = async function(selection) {
+      const info = document.getElementById("tokenInfo");
+      if (!window.obrReady || !selection || selection.length !== 1) {
+        info.textContent = "Выделите 1 токен для управления HP";
+        return;
+      }
+      const items = await window.obrInstance.scene.items.getItems(selection);
+      if (!items.length) return;
+      const item = items.at(0);
+      const stats = Reflect.get(item.metadata, META_KEY) || { hp: 10, maxHp: 10 };
+      document.getElementById("tokenHp").value = stats.hp;
+      document.getElementById("tokenMaxHp").value = stats.maxHp;
+      info.innerHTML = `Токен: <b>${item.name || "Без имени"}</b> — <b>${stats.hp} / ${stats.maxHp} HP</b>`;
+    };
+
+    document.getElementById("btnSaveHp").addEventListener("click", async () => {
+      if (!window.obrReady) {
+        document.getElementById("tokenInfo").innerHTML = `<span class="warn">SDK не подключён</span>`;
+        return;
+      }
+      const selection = await window.obrInstance.player.getSelection();
       if (!selection || selection.length !== 1) {
-        document.getElementById("dmgResult").innerHTML += `<br><span class="crit-fail">Выделите 1 токен для списания HP!</span>`;
+        document.getElementById("tokenInfo").innerHTML = `<span class="warn">Выделите ровно 1 токен</span>`;
+        return;
+      }
+      const hp = parseInt(document.getElementById("tokenHp").value) || 0;
+      const maxHp = parseInt(document.getElementById("tokenMaxHp").value) || 10;
+
+      await window.obrInstance.scene.items.updateItems(selection, (items) => {
+        for (let item of items) {
+          Reflect.set(item.metadata, META_KEY, { hp, maxHp });
+        }
+      });
+      window.refreshTokenUI(selection);
+    });
+
+    document.getElementById("btnApplyDmg").addEventListener("click", async () => {
+      const injury = runCalcDamage();
+      if (!window.obrReady) {
+        document.getElementById("dmgResult").innerHTML += `<br><span class="warn">SDK не подключён</span>`;
+        return;
+      }
+      const selection = await window.obrInstance.player.getSelection();
+      if (!selection || selection.length !== 1) {
+        document.getElementById("dmgResult").innerHTML += `<br><span class="crit-fail">Выделите 1 токен!</span>`;
         return;
       }
 
       let majorWoundText = "";
-      await OBR.scene.items.updateItems(selection, (items) => {
+      await window.obrInstance.scene.items.updateItems(selection, (items) => {
         for (let item of items) {
 const stats = Reflect.get(item.metadata, META_KEY) || { hp: 10, maxHp: 10 };
 stats.hp -= injury;
@@ -315,41 +294,25 @@ majorWoundText =  | ТЯЖЁЛОЕ РАНЕНИЕ (проверка HT от но
 }
 }
 });
-await updateSelectedTokenUI(selection);
+await window.refreshTokenUI(selection);
 if (majorWoundText) {
 document.getElementById("dmgResult").innerHTML += <br><span class="crit-fail">${majorWoundText}</span>;
 }
-}
-function getGurpsRangePenalty(yards) {
-if (yards <= 2) return 0;
-if (yards <= 3) return -1;
-if (yards <= 5) return -2;
-if (yards <= 7) return -3;
-if (yards <= 10) return -4;
-if (yards <= 15) return -5;
-if (yards <= 20) return -6;
-if (yards <= 30) return -7;
-if (yards <= 50) return -8;
-if (yards <= 70) return -9;
-if (yards <= 100) return -10;
-if (yards <= 150) return -11;
-if (yards <= 200) return -12;
-return -13;
-}
-async function measureRange() {
+});
+document.getElementById("btnRange").addEventListener("click", async () => {
 const out = document.getElementById("rangeResult");
-if (!sdkReady) {
-out.innerHTML = <span class="warn">SDK не подключён. Проверьте статус вверху окна.</span>;
+if (!window.obrReady) {
+out.innerHTML = <span class="warn">SDK не подключён (проверьте статус вверху)</span>;
 return;
 }
-const selection = await OBR.player.getSelection();
+const selection = await window.obrInstance.player.getSelection();
 if (!selection || selection.length !== 2) {
-out.innerHTML = <span class="warn">Выделите ровно 2 токена (сейчас: ${selection ? selection.length : 0})</span>;
+out.innerHTML = <span class="warn">Выделите 2 токена (сейчас: ${selection ? selection.length : 0})</span>;
 return;
 }
-const items = await OBR.scene.items.getItems(selection);
+const items = await window.obrInstance.scene.items.getItems(selection);
 if (items.length < 2) return;
-const dpi = await OBR.scene.grid.getDpi();
+const dpi = await window.obrInstance.scene.grid.getDpi();
 const dx = (items.at(0).position.x - items.at(1).position.x) / dpi;
 const dy = (items.at(0).position.y - items.at(1).position.y) / dpi;
 const yards = Math.round(Math.hypot(dx, dy));
@@ -357,9 +320,34 @@ const penalty = getGurpsRangePenalty(yards);
 out.innerHTML =
 Дистанция: <b>${yards} ярдов</b><br> +
 Штраф за дистанцию: <b class="warn">${penalty}</b>;
+});
+const statusEl = document.getElementById("sdkStatus");
+const cdns = [
+"jsdelivr.net",
+"esm.sh",
+"unpkg.com"
+];
+let loadedOBR = null;
+for (const url of cdns) {
+try {
+const mod = await import(url);
+loadedOBR = mod.default || mod;
+if (loadedOBR) break;
+} catch (e) {}
 }
-window.rollSkill = rollSkill;
-window.calcDamage = calcDamage;
-window.applyDamageToToken = applyDamageToToken;
-window.saveTokenHp = saveTokenHp;
-window.measureRange = measureRange;
+if (!loadedOBR) {
+statusEl.textContent = "Ошибка сети/CDN";
+statusEl.className = "status-err";
+} else if (!loadedOBR.isAvailable) {
+statusEl.textContent = "Вне Owlbear";
+statusEl.className = "status-err";
+} else {
+loadedOBR.onReady(() => {
+window.obrInstance = loadedOBR;
+window.obrReady = true;
+statusEl.textContent = "Подключено";
+statusEl.className = "status-ok";
+loadedOBR.player.onChange((p) => window.refreshTokenUI(p.selection));
+loadedOBR.player.getSelection().then(window.refreshTokenUI);
+});
+}
