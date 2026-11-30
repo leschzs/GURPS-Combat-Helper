@@ -1,13 +1,13 @@
 {
   "name": "GURPS Combat Helper",
-  "version": "1.0.0",
+  "version": "1.0.2",
   "manifest_version": 1,
-  "description": "Помощник для боя в GURPS",
+  "description": "Помощник для боя в GURPS: 3d6, расчёт урона/DR, списание HP и замер дистанции",
   "action": {
     "title": "GURPS Combat",
     "icon": "https://leschzs.github.io/GURPS-Combat-Helper/icon.svg",
-    "popover": "https://leschzs.github.io/GURPS-Combat-Helper/index.html?v=3",
-    "height": 520,
-    "width": 320
+    "popover": "https://leschzs.github.io/GURPS-Combat-Helper/index.html",
+    "height": 580,
+    "width": 330
   }
 }
