@@ -1,0 +1,13 @@
+{
+  "name": "GURPS Combat Helper",
+  "version": "1.0.0",
+  "manifest_version": 1,
+  "description": "Помощник для боя в GURPS: 3d6, расчёт урона/DR и штраф за дистанцию",
+  "action": {
+    "title": "GURPS Combat",
+    "icon": "/icon.svg",
+    "popover": "/",
+    "height": 520,
+    "width": 320
+  }
+}

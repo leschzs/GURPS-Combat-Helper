@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GURPS Combat Helper</title>
+  <script src="https://unpkg.com"></script>
+  <style>
+    body {
+      font-family: system-ui, -apple-system, sans-serif;
+      background: #1e1f26;
+      color: #f0f0f5;
+      margin: 0;
+      padding: 12px;
+      font-size: 13px;
+    }
+    .card {
+      background: #2a2c37;
+      border-radius: 8px;
+      padding: 10px;
+      margin-bottom: 10px;
+      border: 1px solid #3a3d4d;
+    }
+    h3 {
+      margin: 0 0 8px 0;
+      font-size: 14px;
+      color: #a5b4fc;
+    }
+    .row {
+      display: flex;
+      gap: 6px;
+      margin-bottom: 6px;
+      align-items: center;
+    }
+    input, select, button {
+      background: #181920;
+      color: #fff;
+      border: 1px solid #45495e;
+      border-radius: 5px;
+      padding: 6px 8px;
+      font-size: 13px;
+    }
+    input[type="number"] { width: 65px; }
+    select { flex: 1; }
+    button {
+      background: #4f46e5;
+      border: none;
+      cursor: pointer;
+      font-weight: 600;
+      flex: 1;
+    }
+    button:hover { background: #4338ca; }
+    .result {
+      margin-top: 6px;
+      padding: 6px;
+      background: #181920;
+      border-radius: 5px;
+      line-height: 1.4;
+      min-height: 18px;
+    }
+    .crit-ok { color: #4ade80; font-weight: bold; }
+    .crit-fail { color: #f87171; font-weight: bold; }
+    .warn { color: #fbbf24; }
+  </style>
+</head>
+<body>
+
+  <!-- БЛОК 1: БРОСОК 3D6 -->
+  <div class="card">
+    <h3>1. Проверка навыка / защиты (3d6)</h3>
+    <div class="row">
+      <label>Эфф. навык:</label>
+      <input type="number" id="skill" value="12" min="1" max="30" />
+      <button onclick="rollSkill()">Бросить 3d6</button>
+    </div>
+    <div class="result" id="rollResult">Нажмите «Бросить 3d6»</div>
+  </div>
+
+  <!-- БЛОК 2: УРОН И БРОНЯ -->
+  <div class="card">
+    <h3>2. Урон, DR и тип ранения</h3>
+    <div class="row">
+      <input type="number" id="dmgRoll" placeholder="Урон" value="8" min="0" />
+      <input type="number" id="drVal" placeholder="DR" value="2" min="0" />
+      <select id="dmgType">
+        <option value="1">cr (дробящий ×1)</option>
+        <option value="1.5">cut (рубящий ×1.5)</option>
+        <option value="2">imp (проникающий ×2)</option>
+        <option value="0.5">pi- (малый пулевой ×0.5)</option>
+        <option value="1">pi (пулевой ×1)</option>
+        <option value="1.5">pi+ (крупный пулевой ×1.5)</option>
+        <option value="2">pi++ (огромный пулевой ×2)</option>
+      </select>
+    </div>
+    <div class="row">
+      <button onclick="calcDamage()">Посчитать ранение</button>
+    </div>
+    <div class="result" id="dmgResult">Введите урон, DR и выберите тип</div>
+  </div>
+
+  <!-- БЛОК 3: ДИСТАНЦИЯ МЕЖДУ ТОКЕНАМИ -->
+  <div class="card">
+    <h3>3. Дистанция (2 выделенных токена)</h3>
+    <div class="row">
+      <button onclick="measureRange()">Измерить дистанцию</button>
+    </div>
+    <div class="result" id="rangeResult">Выделите 2 токена на карте</div>
+  </div>
+
+  <script>
+    // 1. Логика броска 3d6 с критами GURPS
+    function rollSkill() {
+      const skill = parseInt(document.getElementById("skill").value) || 10;
+      const d1 = Math.floor(Math.random() * 6) + 1;
+      const d2 = Math.floor(Math.random() * 6) + 1;
+      const d3 = Math.floor(Math.random() * 6) + 1;
+      const total = d1 + d2 + d3;
+      const margin = skill - total;
+
+      let status = "";
+      let cssClass = "";
+
+      // Критический успех: 3 или 4 всегда; 5 при навыке 15+; 6 при навыке 16+
+      const isCritSuccess =
+        total <= 4 ||
+        (total === 5 && skill >= 15) ||
+        (total === 6 && skill >= 16);
+
+      // Критический провал: 18 всегда; 17 при навыке <= 15; или бросок >= skill + 10
+      const isCritFail =
+        total === 18 ||
+        (total === 17 && skill <= 15) ||
+        total >= skill + 10;
+
+      if (isCritSuccess) {
+        status = `КРИТИЧЕСКИЙ УСПЕХ! (MoS: +${margin})`;
+        cssClass = "crit-ok";
+      } else if (isCritFail) {
+        status = `КРИТИЧЕСКИЙ ПРОВАЛ! (MoF: ${Math.abs(margin)})`;
+        cssClass = "crit-fail";
+      } else if (margin >= 0) {
+        status = `Успех (MoS: +${margin})`;
+        cssClass = "crit-ok";
+      } else {
+        status = `Провал (MoF: ${Math.abs(margin)})`;
+        cssClass = "crit-fail";
+      }
+
+      document.getElementById("rollResult").innerHTML =
+        `Бросок: <b>[${d1}, ${d2}, ${d3}] = ${total}</b> против <b>${skill}</b><br>` +
+        `<span class="${cssClass}">${status}</span>`;
+    }
+
+    // 2. Логика расчёта итогового урона по правилам GURPS
+    function calcDamage() {
+      const dmg = parseInt(document.getElementById("dmgRoll").value) || 0;
+      const dr = parseInt(document.getElementById("drVal").value) || 0;
+      const mult = parseFloat(document.getElementById("dmgType").value);
+
+      const penetrating = Math.max(0, dmg - dr);
+      const finalInjury = Math.floor(penetrating * mult);
+
+      let shockNote = "";
+      if (finalInjury > 0) {
+        const shock = Math.min(4, finalInjury);
+        shockNote = `<br><span class="warn">Штраф шока (Shock) на след. ход: -${shock}</span>`;
+      }
+
+      document.getElementById("dmgResult").innerHTML =
+        `Пробило броню: <b>${penetrating}</b> (${dmg} - ${dr} DR)<br>` +
+        `Итоговый урон (Injury): <b>${finalInjury} HP</b>` +
+        shockNote;
+    }
+
+    // 3. Таблица штрафов за дистанцию GURPS (Speed/Range Table)
+    function getGurpsRangePenalty(yards) {
+      if (yards <= 2) return 0;
+      if (yards <= 3) return -1;
+      if (yards <= 5) return -2;
+      if (yards <= 7) return -3;
+      if (yards <= 10) return -4;
+      if (yards <= 15) return -5;
+      if (yards <= 20) return -6;
+      if (yards <= 30) return -7;
+      if (yards <= 50) return -8;
+      if (yards <= 70) return -9;
+      if (yards <= 100) return -10;
+      if (yards <= 150) return -11;
+      if (yards <= 200) return -12;
+      return -13;
+    }
+
+    // Чтение координат двух выделенных токенов через Owlbear SDK
+    async function measureRange() {
+      const out = document.getElementById("rangeResult");
+      if (!window.OBR || !OBR.isAvailable) {
+        out.innerHTML = `<span class="warn">Откройте плагин внутри Owlbear Rodeo</span>`;
+        return;
+      }
+
+      const selection = await OBR.player.getSelection();
+      if (!selection || selection.length !== 2) {
+        out.innerHTML = `<span class="warn">Нужно выделить ровно 2 токена (сейчас: ${selection ? selection.length : 0})</span>`;
+        return;
+      }
+
+      const items = await OBR.scene.items.getItems(selection);
+      const dpi = await OBR.scene.grid.getDpi();
+
+      const dx = (items[0].position.x - items[1].position.x) / dpi;
+      const dy = (items[0].position.y - items[1].position.y) / dpi;
+      const yards = Math.round(Math.hypot(dx, dy));
+      const penalty = getGurpsRangePenalty(yards);
+
+      out.innerHTML =
+        `Дистанция: <b>${yards} ярдов</b><br>` +
+        `Штраф за дистанцию: <b class="warn">${penalty}</b>`;
+    }
+  </script>
+</body>
+</html>
