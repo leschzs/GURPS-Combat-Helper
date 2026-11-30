@@ -11,7 +11,7 @@
       background: #1e1f26;
       color: #f0f0f5;
       margin: 0;
-      padding: 12px;
+      padding: 10px;
       font-size: 13px;
     }
     .card {
@@ -23,7 +23,9 @@
     }
     h3 {
       margin: 0 0 8px 0;
-      font-size: 14px;
+      font-size: 13px;
+      text-transform: uppercase;
+      letter-spacing: 0.4px;
       color: #a5b4fc;
     }
     .row {
@@ -40,7 +42,7 @@
       padding: 6px 8px;
       font-size: 13px;
     }
-    input[type="number"] { width: 65px; }
+    input.num { width: 60px; }
     select { flex: 1; }
     button {
       background: #4f46e5;
@@ -48,29 +50,35 @@
       cursor: pointer;
       font-weight: 600;
       flex: 1;
+      transition: background 0.15s;
     }
     button:hover { background: #4338ca; }
+    button.danger { background: #dc2626; }
+    button.danger:hover { background: #b91c1c; }
+    button.secondary { background: #374151; }
+    button.secondary:hover { background: #4b5563; }
     .result {
       margin-top: 6px;
-      padding: 6px;
+      padding: 7px;
       background: #181920;
       border-radius: 5px;
-      line-height: 1.4;
+      line-height: 1.45;
       min-height: 18px;
     }
     .crit-ok { color: #4ade80; font-weight: bold; }
     .crit-fail { color: #f87171; font-weight: bold; }
-    .warn { color: #fbbf24; }
+    .warn { color: #fbbf24; font-weight: 600; }
+    .muted { color: #9ca3af; font-size: 12px; }
   </style>
 </head>
 <body>
 
-  <!-- БЛОК 1: БРОСОК 3D6 -->
+  <!-- БЛОК 1: ПРОВЕРКА НАВЫКА / ЗАЩИТЫ -->
   <div class="card">
-    <h3>1. Проверка навыка / защиты (3d6)</h3>
+    <h3>1. Проверка 3d6</h3>
     <div class="row">
-      <label>Эфф. навык:</label>
-      <input type="number" id="skill" value="12" min="1" max="30" />
+      <label>Навык:</label>
+      <input type="number" class="num" id="skill" value="12" min="1" max="35" />
       <button onclick="rollSkill()">Бросить 3d6</button>
     </div>
     <div class="result" id="rollResult">Нажмите «Бросить 3d6»</div>
@@ -80,27 +88,41 @@
   <div class="card">
     <h3>2. Урон, DR и тип ранения</h3>
     <div class="row">
-      <input type="number" id="dmgRoll" placeholder="Урон" value="8" min="0" />
-      <input type="number" id="drVal" placeholder="DR" value="2" min="0" />
+      <input type="number" class="num" id="dmgRoll" placeholder="Урон" value="8" min="0" />
+      <input type="number" class="num" id="drVal" placeholder="DR" value="2" min="0" />
       <select id="dmgType">
-        <option value="1">cr (дробящий ×1)</option>
-        <option value="1.5">cut (рубящий ×1.5)</option>
-        <option value="2">imp (проникающий ×2)</option>
-        <option value="0.5">pi- (малый пулевой ×0.5)</option>
-        <option value="1">pi (пулевой ×1)</option>
-        <option value="1.5">pi+ (крупный пулевой ×1.5)</option>
-        <option value="2">pi++ (огромный пулевой ×2)</option>
+        <option value="1">cr (×1)</option>
+        <option value="1.5">cut (×1.5)</option>
+        <option value="2">imp (×2)</option>
+        <option value="0.5">pi- (×0.5)</option>
+        <option value="1">pi (×1)</option>
+        <option value="1.5">pi+ (×1.5)</option>
+        <option value="2">pi++ (×2)</option>
       </select>
     </div>
     <div class="row">
-      <button onclick="calcDamage()">Посчитать ранение</button>
+      <button onclick="calcDamage()">Посчитать</button>
+      <button class="danger" onclick="applyDamageToToken()">Списать с токена</button>
     </div>
     <div class="result" id="dmgResult">Введите урон, DR и выберите тип</div>
   </div>
 
-  <!-- БЛОК 3: ДИСТАНЦИЯ МЕЖДУ ТОКЕНАМИ -->
+  <!-- БЛОК 3: HP ВЫДЕЛЕННОГО ТОКЕНА -->
   <div class="card">
-    <h3>3. Дистанция (2 выделенных токена)</h3>
+    <h3>3. HP выделенного токена</h3>
+    <div class="row">
+      <span class="muted">Тек / Макс:</span>
+      <input type="number" class="num" id="tokenHp" value="10" />
+      <span>/</span>
+      <input type="number" class="num" id="tokenMaxHp" value="10" />
+      <button class="secondary" onclick="saveTokenHp()">Задать</button>
+    </div>
+    <div class="result muted" id="tokenInfo">Выделите 1 токен на карте</div>
+  </div>
+
+  <!-- БЛОК 4: ДИСТАНЦИЯ МЕЖДУ ТОКЕНАМИ -->
+  <div class="card">
+    <h3>4. Дистанция (2 токена)</h3>
     <div class="row">
       <button onclick="measureRange()">Измерить дистанцию</button>
     </div>
@@ -108,8 +130,50 @@
   </div>
 
   <script>
-    // 1. Логика броска 3d6 с критами GURPS
-    function rollSkill() {
+    const META_KEY = "gurps-combat-helper/stats";
+
+    if (window.OBR) {
+      OBR.onReady(() => {
+        OBR.player.onChange(async (player) => {
+          updateSelectedTokenUI(player.selection);
+        });
+      });
+    }
+
+    async function updateSelectedTokenUI(selection) {
+      const info = document.getElementById("tokenInfo");
+      if (!selection || selection.length !== 1) {
+        info.textContent = "Выделите 1 токен для управления HP";
+        return;
+      }
+      const items = await OBR.scene.items.getItems(selection);
+      if (!items.length) return;
+      const item = items.at(0);
+      const stats = Reflect.get(item.metadata, META_KEY) || { hp: 10, maxHp: 10 };
+      document.getElementById("tokenHp").value = stats.hp;
+      document.getElementById("tokenMaxHp").value = stats.maxHp;
+      info.innerHTML = `Токен: <b>${item.name || "Без имени"}</b> — <b>${stats.hp} / ${stats.maxHp} HP</b>`;
+    }
+
+    async function saveTokenHp() {
+      if (!window.OBR || !OBR.isAvailable) return;
+      const selection = await OBR.player.getSelection();
+      if (!selection || selection.length !== 1) {
+        document.getElementById("tokenInfo").innerHTML = `<span class="warn">Выделите ровно 1 токен</span>`;
+        return;
+      }
+      const hp = parseInt(document.getElementById("tokenHp").value) || 0;
+      const maxHp = parseInt(document.getElementById("tokenMaxHp").value) || 10;
+
+      await OBR.scene.items.updateItems(selection, (items) => {
+        for (let item of items) {
+          Reflect.set(item.metadata, META_KEY, { hp, maxHp });
+        }
+      });
+      updateSelectedTokenUI(selection);
+    }
+
+    async function rollSkill() {
       const skill = parseInt(document.getElementById("skill").value) || 10;
       const d1 = Math.floor(Math.random() * 6) + 1;
       const d2 = Math.floor(Math.random() * 6) + 1;
@@ -117,41 +181,48 @@
       const total = d1 + d2 + d3;
       const margin = skill - total;
 
-      let status = "";
-      let cssClass = "";
-
-      // Критический успех: 3 или 4 всегда; 5 при навыке 15+; 6 при навыке 16+
       const isCritSuccess =
         total <= 4 ||
         (total === 5 && skill >= 15) ||
         (total === 6 && skill >= 16);
 
-      // Критический провал: 18 всегда; 17 при навыке <= 15; или бросок >= skill + 10
       const isCritFail =
         total === 18 ||
         (total === 17 && skill <= 15) ||
         total >= skill + 10;
 
+      let status = "";
+      let cssClass = "";
+      let plainStatus = "";
+
       if (isCritSuccess) {
         status = `КРИТИЧЕСКИЙ УСПЕХ! (MoS: +${margin})`;
+        plainStatus = `КРИТ-УСПЕХ (+${margin})`;
         cssClass = "crit-ok";
       } else if (isCritFail) {
         status = `КРИТИЧЕСКИЙ ПРОВАЛ! (MoF: ${Math.abs(margin)})`;
+        plainStatus = `КРИТ-ПРОВАЛ (-${Math.abs(margin)})`;
         cssClass = "crit-fail";
       } else if (margin >= 0) {
         status = `Успех (MoS: +${margin})`;
+        plainStatus = `Успех (+${margin})`;
         cssClass = "crit-ok";
       } else {
         status = `Провал (MoF: ${Math.abs(margin)})`;
+        plainStatus = `Провал (-${Math.abs(margin)})`;
         cssClass = "crit-fail";
       }
 
       document.getElementById("rollResult").innerHTML =
-        `Бросок: <b>[${d1}, ${d2}, ${d3}] = ${total}</b> против <b>${skill}</b><br>` +
+        `Бросок: <b>(${d1}, ${d2}, ${d3}) = ${total}</b> против <b>${skill}</b><br>` +
         `<span class="${cssClass}">${status}</span>`;
+
+      if (window.OBR && OBR.isAvailable) {
+        const name = await OBR.player.getName();
+        OBR.notification.show(`${name}: 3d6 = ${total} vs ${skill} → ${plainStatus}`);
+      }
     }
 
-    // 2. Логика расчёта итогового урона по правилам GURPS
     function calcDamage() {
       const dmg = parseInt(document.getElementById("dmgRoll").value) || 0;
       const dr = parseInt(document.getElementById("drVal").value) || 0;
@@ -163,16 +234,46 @@
       let shockNote = "";
       if (finalInjury > 0) {
         const shock = Math.min(4, finalInjury);
-        shockNote = `<br><span class="warn">Штраф шока (Shock) на след. ход: -${shock}</span>`;
+        shockNote = `<br><span class="warn">Шок (Shock) на след. ход: -${shock}</span>`;
       }
 
       document.getElementById("dmgResult").innerHTML =
-        `Пробило броню: <b>${penetrating}</b> (${dmg} - ${dr} DR)<br>` +
-        `Итоговый урон (Injury): <b>${finalInjury} HP</b>` +
+        `Пробило: <b>${penetrating}</b> (${dmg} - ${dr} DR)<br>` +
+        `Итоговый урон: <b>${finalInjury} HP</b>` +
         shockNote;
+
+      return finalInjury;
     }
 
-    // 3. Таблица штрафов за дистанцию GURPS (Speed/Range Table)
+    async function applyDamageToToken() {
+      const injury = calcDamage();
+      if (!window.OBR || !OBR.isAvailable) return;
+
+      const selection = await OBR.player.getSelection();
+      if (!selection || selection.length !== 1) {
+        document.getElementById("dmgResult").innerHTML += `<br><span class="crit-fail">Выделите 1 токен для списания HP!</span>`;
+        return;
+      }
+
+      let majorWoundText = "";
+      await OBR.scene.items.updateItems(selection, (items) => {
+        for (let item of items) {
+          const stats = Reflect.get(item.metadata, META_KEY) || { hp: 10, maxHp: 10 };
+          stats.hp -= injury;
+          Reflect.set(item.metadata, META_KEY, stats);
+
+          if (injury > stats.maxHp / 2) {
+            majorWoundText = ` | ТЯЖЁЛОЕ РАНЕНИЕ (проверка HT от нокдауна!)`;
+          }
+        }
+      });
+
+      await updateSelectedTokenUI(selection);
+      if (majorWoundText) {
+        document.getElementById("dmgResult").innerHTML += `<br><span class="crit-fail">${majorWoundText}</span>`;
+      }
+    }
+
     function getGurpsRangePenalty(yards) {
       if (yards <= 2) return 0;
       if (yards <= 3) return -1;
@@ -190,32 +291,25 @@
       return -13;
     }
 
-    // Чтение координат двух выделенных токенов через Owlbear SDK
     async function measureRange() {
       const out = document.getElementById("rangeResult");
       if (!window.OBR || !OBR.isAvailable) {
         out.innerHTML = `<span class="warn">Откройте плагин внутри Owlbear Rodeo</span>`;
         return;
       }
-
-      const selection = await OBR.player.getSelection();
-      if (!selection || selection.length !== 2) {
-        out.innerHTML = `<span class="warn">Нужно выделить ровно 2 токена (сейчас: ${selection ? selection.length : 0})</span>`;
-        return;
-      }
-
-      const items = await OBR.scene.items.getItems(selection);
-      const dpi = await OBR.scene.grid.getDpi();
-
-      const dx = (items[0].position.x - items[1].position.x) / dpi;
-      const dy = (items[0].position.y - items[1].position.y) / dpi;
-      const yards = Math.round(Math.hypot(dx, dy));
-      const penalty = getGurpsRangePenalty(yards);
-
-      out.innerHTML =
-        `Дистанция: <b>${yards} ярдов</b><br>` +
-        `Штраф за дистанцию: <b class="warn">${penalty}</b>`;
-    }
-  </script>
-</body>
-</html>
+const selection = await OBR.player.getSelection();
+if (!selection || selection.length !== 2) {
+out.innerHTML = <span class="warn">Выделите ровно 2 токена (сейчас: ${selection ? selection.length : 0})</span>;
+return;
+}
+const items = await OBR.scene.items.getItems(selection);
+if (items.length < 2) return;
+const dpi = await OBR.scene.grid.getDpi();
+const dx = (items.at(0).position.x - items.at(1).position.x) / dpi;
+const dy = (items.at(0).position.y - items.at(1).position.y) / dpi;
+const yards = Math.round(Math.hypot(dx, dy));
+const penalty = getGurpsRangePenalty(yards);
+out.innerHTML =
+Дистанция: <b>${yards} ярдов</b><br> +
+Штраф за дистанцию: <b class="warn">${penalty}</b>;
+}
