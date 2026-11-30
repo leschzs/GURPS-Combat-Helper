@@ -5,8 +5,8 @@
   "description": "Помощник для боя в GURPS",
   "action": {
     "title": "GURPS Combat",
-    "icon": "https://leschzs.github.io/GURPS-Combat-Helper/",
-    "popover": "https://leschzs.github.io/GURPS-Combat-Helper/",
+    "icon": "https://leschzs.github.io/GURPS-Combat-Helper/icon.svg",
+    "popover": "https://leschzs.github.io/GURPS-Combat-Helper/index.html",
     "height": 520,
     "width": 320
   }
