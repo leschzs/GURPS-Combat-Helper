@@ -4,7 +4,6 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>GURPS Combat Helper</title>
-  <script src="https://unpkg.com"></script>
   <style>
     body {
       font-family: system-ui, -apple-system, sans-serif;
@@ -129,16 +128,17 @@
     <div class="result" id="rangeResult">Выделите 2 токена на карте</div>
   </div>
 
-  <script>
+  <script type="module">
+    import OBR from "https://cdn.jsdelivr.net/npm/@owlbear-rodeo/sdk@3.1.0/+esm";
+
     const META_KEY = "gurps-combat-helper/stats";
 
-    if (window.OBR) {
-      OBR.onReady(() => {
-        OBR.player.onChange(async (player) => {
-          updateSelectedTokenUI(player.selection);
-        });
+    OBR.onReady(() => {
+      OBR.player.onChange(async (player) => {
+        updateSelectedTokenUI(player.selection);
       });
-    }
+      OBR.player.getSelection().then(updateSelectedTokenUI);
+    });
 
     async function updateSelectedTokenUI(selection) {
       const info = document.getElementById("tokenInfo");
@@ -156,7 +156,7 @@
     }
 
     async function saveTokenHp() {
-      if (!window.OBR || !OBR.isAvailable) return;
+      if (!OBR.isAvailable) return;
       const selection = await OBR.player.getSelection();
       if (!selection || selection.length !== 1) {
         document.getElementById("tokenInfo").innerHTML = `<span class="warn">Выделите ровно 1 токен</span>`;
@@ -217,7 +217,7 @@
         `Бросок: <b>(${d1}, ${d2}, ${d3}) = ${total}</b> против <b>${skill}</b><br>` +
         `<span class="${cssClass}">${status}</span>`;
 
-      if (window.OBR && OBR.isAvailable) {
+      if (OBR.isAvailable) {
         const name = await OBR.player.getName();
         OBR.notification.show(`${name}: 3d6 = ${total} vs ${skill} → ${plainStatus}`);
       }
@@ -247,7 +247,7 @@
 
     async function applyDamageToToken() {
       const injury = calcDamage();
-      if (!window.OBR || !OBR.isAvailable) return;
+      if (!OBR.isAvailable) return;
 
       const selection = await OBR.player.getSelection();
       if (!selection || selection.length !== 1) {
@@ -293,11 +293,12 @@
 
     async function measureRange() {
       const out = document.getElementById("rangeResult");
-      if (!window.OBR || !OBR.isAvailable) {
+      if (!OBR.isAvailable) {
         out.innerHTML = `<span class="warn">Откройте плагин внутри Owlbear Rodeo</span>`;
         return;
       }
-const selection = await OBR.player.getSelection();
+
+      const selection = await OBR.player.getSelection();
 if (!selection || selection.length !== 2) {
 out.innerHTML = <span class="warn">Выделите ровно 2 токена (сейчас: ${selection ? selection.length : 0})</span>;
 return;
@@ -313,3 +314,8 @@ out.innerHTML =
 Дистанция: <b>${yards} ярдов</b><br> +
 Штраф за дистанцию: <b class="warn">${penalty}</b>;
 }
+window.rollSkill = rollSkill;
+window.calcDamage = calcDamage;
+window.applyDamageToToken = applyDamageToToken;
+window.saveTokenHp = saveTokenHp;
+window.measureRange = measureRange;
